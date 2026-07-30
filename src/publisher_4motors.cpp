@@ -57,20 +57,6 @@ size_t agent_port = 8888;
 #define M4_IN3 33
 #define M4_IN4 25
 
-void setup() {
-  // Configuração como Saídas
-  pinMode(M1_IN1, OUTPUT); pinMode(M1_IN2, OUTPUT);
-  pinMode(M2_IN3, OUTPUT); pinMode(M2_IN4, OUTPUT);
-  pinMode(M3_IN1, OUTPUT); pinMode(M3_IN2, OUTPUT);
-  pinMode(M4_IN3, OUTPUT); pinMode(M4_IN4, OUTPUT);
-}
-
-
-#define M1_IN1 13
-#define IN2 12
-#define IN3 27
-#define IN4 26
-#define ENA 14
 
 #define PWM_CHANNEL     0
 #define PWM_FREQ        5000
