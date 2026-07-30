@@ -126,13 +126,13 @@ void setup() {
   allocator = rcl_get_default_allocator();
 
   RCCHECK(rclc_support_init(&support, 0, NULL, &allocator));
-  RCCHECK(rclc_node_init_default(&node, "motor_state", "", &support));
+  RCCHECK(rclc_node_init_default(&node, "esp32/motor_state", "", &support));
 
   RCCHECK(rclc_publisher_init_default(
     &publisher,
     &node,
     ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int32),
-    "motor_state"));
+    "esp32/motor_state"));
 
   // Timer disparando a cada 100ms para atualizar o controle e publicar estado rápido
   const unsigned int timer_timeout = 100;
