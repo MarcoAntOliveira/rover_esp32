@@ -9,6 +9,7 @@
 
 #include <std_msgs/msg/int32.h>
 #include <std_msgs/msg/float32.h>
+#include <sensor_msgs/msg/imu.h>
 
 #include "GY521.h"
 
@@ -77,18 +78,30 @@ rclc_executor_t executor;
 
 rcl_timer_t timer_motor;
 rcl_timer_t timer_vel;
-rcl_timer_t timer_posicaox;
-rcl_timer_t timer_posicaoy;
+// rcl_timer_t timer_posicaox;
+// rcl_timer_t timer_posicaoy;
+
+rcl_timer_t timer_imu;
 
 rcl_publisher_t pub_motor;
 rcl_publisher_t pub_vel;
-rcl_publisher_t pub_posicaox;
-rcl_publisher_t pub_posicaoy;
+
+// rcl_publisher_t pub_posicaox;
+// rcl_publisher_t pub_posicaoy;
+
+rcl_publisher_t pub_imu;
 
 std_msgs__msg__Int32 msg_motor;
 std_msgs__msg__Int32 msg_vel;
-std_msgs__msg__Float32 msg_posicaox;
-std_msgs__msg__Float32 msg_posicaoy;
+// std_msgs__msg__Float32 msg_posicaox;
+// std_msgs__msg__Float32 msg_posicaoy;
+
+sensor_msgs__msg__Imu msg_imu;
+
+double theta = 0.0;
+unsigned long last_time = 0;
+const double min_angular_velocity = 0.01; // Filtro de ruído mínimo
+
 
 //=========================
 
@@ -113,6 +126,8 @@ void error_loop()
         delay(100);
     }
 }
+
+
 
 //=========================
 // Motor
@@ -216,38 +231,90 @@ void timer_vel_callback(rcl_timer_t *timer, int64_t last_call_time)
     RCSOFTCHECK(rcl_publish(&pub_vel,&msg_vel,NULL));
 }
 
-
-void timer_posx_callback(rcl_timer_t *timer, int64_t last_call_time)
-{
-
+void timer_imu_callback(rcl_timer_t *timer, int64_t last_call_time){
     RCLC_UNUSED(last_call_time);
 
     if(timer==NULL)
         return;
-    sensor.read();
+
+        // Cálculo do dt (tempo decorrido)
+    unsigned long now = millis();
+    double dt = (now - last_time) / 1000.0;
+    if (last_time == 0) dt = 0.0;
+    last_time = now;
+
+    // 1. Ler os dados do sensor físico
+    double gx = sensor.getGyroX(); 
+    double gy = sensor.getGyroY(); 
+    double gz = sensor.getGyroZ(); 
+    double ax = sensor.getAccelX();
+    double ay = sensor.getAccelY();
+    double az = sensor.getAccelZ();
+
     
 
-    msg_posicaox.data = sensor.getAngleX();
+    // 2. Lógica de Integração Euler -> Quatérnio (Do seu código original)
+    if (fabs(gz) > min_angular_velocity) {
+        theta += gz * dt;
+    }
 
-    RCSOFTCHECK(rcl_publish(&pub_posicaox,&msg_posicaox,NULL));
+    // 3. Preencher a mensagem do micro-ROS
+    int64_t time_ns = rmw_uros_epoch_nanos();
+    msg_imu.header.stamp.sec = time_ns / 1000000000LL;
+    msg_imu.header.stamp.nanosec = time_ns % 1000000000LL;
+
+    msg_imu.angular_velocity.x = gx;
+    msg_imu.angular_velocity.y = gy;
+    msg_imu.angular_velocity.z = gz;
+
+    msg_imu.linear_acceleration.x = ax;
+    msg_imu.linear_acceleration.y = ay;
+    msg_imu.linear_acceleration.z = az;
+
+    // Conversão de theta para Quatérnio Z/W (Orientação Yaw)
+    msg_imu.orientation.x = 0.0;
+    msg_imu.orientation.y = 0.0;
+    msg_imu.orientation.z = sin(theta / 2.0);
+    msg_imu.orientation.w = cos(theta / 2.0);
+
+    // 4. Publicar
+    
+    RCSOFTCHECK(rcl_publish(&pub_imu,&msg_imu,NULL));
 
 }
 
-void timer_posy_callback(rcl_timer_t *timer, int64_t last_call_time)
-{
 
-    RCLC_UNUSED(last_call_time);
+// void timer_posx_callback(rcl_timer_t *timer, int64_t last_call_time)
+// {
 
-    if(timer==NULL)
-        return;
-    sensor.read();
+//     RCLC_UNUSED(last_call_time);
+
+//     if(timer==NULL)
+//         return;
+//     sensor.read();
     
 
-    msg_posicaoy.data = sensor.getAngleY();
+//     msg_posicaox.data = sensor.getAngleX();
 
-    RCSOFTCHECK(rcl_publish(&pub_posicaoy,&msg_posicaoy,NULL));
+//     RCSOFTCHECK(rcl_publish(&pub_posicaox,&msg_posicaox,NULL));
 
-}
+// }
+
+// void timer_posy_callback(rcl_timer_t *timer, int64_t last_call_time)
+// {
+
+//     RCLC_UNUSED(last_call_time);
+
+//     if(timer==NULL)
+//         return;
+//     sensor.read();
+    
+
+//     msg_posicaoy.data = sensor.getAngleY();
+
+//     RCSOFTCHECK(rcl_publish(&pub_posicaoy,&msg_posicaoy,NULL));
+
+// }
 //=========================
 // Setup
 //=========================
@@ -268,7 +335,7 @@ void setup()
     pinMode(M4_IN3, OUTPUT); pinMode(M4_IN4, OUTPUT);
 
     ledcSetup(PWM_CHANNEL,PWM_FREQ,PWM_RESOLUTION);
-    ledcAttachPin(ENA,PWM_CHANNEL);
+    // ledcAttachPin(ENA,PWM_CHANNEL);
 
     static micro_ros_agent_locator locator;
 
@@ -335,18 +402,24 @@ void setup()
         ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Int32),
         "esp32/robot_vel"));
 
-        RCCHECK(rclc_publisher_init_default(
-        &pub_posicaox,
-        &node,
-        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Float32),
-        "esp32/robot_posicaox"));
+        // RCCHECK(rclc_publisher_init_default(
+        // &pub_posicaox,
+        // &node,
+        // ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Float32),
+        // "esp32/robot_posicaox"));
 
 
+        // RCCHECK(rclc_publisher_init_default(
+        // &pub_posicaoy,
+        // &node,
+        // ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Float32),
+        // "esp32/robot_posicaoy"));
+
         RCCHECK(rclc_publisher_init_default(
-        &pub_posicaoy,
+        &pub_imu,
         &node,
-        ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Float32),
-        "esp32/robot_posicaoy"));
+        ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs,msg,Imu),
+        "esp32/imu"));
 
     RCCHECK(rclc_timer_init_default(
         &timer_motor,
@@ -360,23 +433,29 @@ void setup()
         RCL_MS_TO_NS(500),
         timer_vel_callback));
 
-     RCCHECK(rclc_timer_init_default(
-        &timer_posicaox,
-        &support,
-        RCL_MS_TO_NS(750),
-        timer_posx_callback));
+    //  RCCHECK(rclc_timer_init_default(
+    //     &timer_posicaox,
+    //     &support,
+    //     RCL_MS_TO_NS(750),
+    //     timer_posx_callback));
     
-     RCCHECK(rclc_timer_init_default(
-        &timer_posicaoy,
+    //  RCCHECK(rclc_timer_init_default(
+    //     &timer_posicaoy,
+    //     &support,
+    //     RCL_MS_TO_NS(750),
+    //     timer_posy_callback));
+
+        RCCHECK(rclc_timer_init_default(
+        &timer_imu,
         &support,
         RCL_MS_TO_NS(750),
-        timer_posy_callback));
+        timer_imu_callback));
 
 
     RCCHECK(rclc_executor_init(
         &executor,
         &support.context,
-        4,
+        3,
         &allocator));
 
     RCCHECK(rclc_executor_add_timer(
@@ -387,20 +466,37 @@ void setup()
         &executor,
         &timer_vel));
 
-    RCCHECK(rclc_executor_add_timer(
-        &executor,
-        &timer_posicaox));
+    // RCCHECK(rclc_executor_add_timer(
+    //     &executor,
+    //     &timer_posicaox));
+
+    // RCCHECK(rclc_executor_add_timer(
+    //     &executor,
+    //     &timer_posicaoy));
 
     RCCHECK(rclc_executor_add_timer(
         &executor,
-        &timer_posicaoy));
+        &timer_imu));
+
 
     msg_motor.data = 0;
     msg_vel.data = velocidade_pwm;
-    msg_posicaox.data = 0;
-    msg_posicaoy.data = 0;
+    // msg_posicaox.data = 0;
+    // msg_posicaoy.data = 0;
+    
+    msg_imu.angular_velocity.x = 0;
+    msg_imu.angular_velocity.y = 0;
+    msg_imu.angular_velocity.z = 0;
 
-    // ultimaTroca = millis();
+    msg_imu.linear_acceleration.x = 0;
+    msg_imu.linear_acceleration.y = 0;
+    msg_imu.linear_acceleration.z = 0;
+
+    // Conversão de theta para Quatérnio Z/W (Orientação Yaw)
+    msg_imu.orientation.x = 0.0;
+    msg_imu.orientation.y = 0.0;
+    msg_imu.orientation.z = 0.0;
+    msg_imu.orientation.w = 0.0;
 
     Serial.println("micro-ROS iniciado.");
 }
